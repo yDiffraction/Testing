@@ -2,14 +2,16 @@
 
 **Target:** https://rateyourgames.duckdns.org/games
 **Date:** 2026-07-21
-**Type:** Authorized black-box assessment (owner-requested), non-destructive
+**Type:** Authorized assessment (owner-requested), non-destructive. Includes an
+authenticated pass using an owner-provided throwaway test account.
 **Stack observed:** Next.js (App Router, server actions) behind Caddy reverse proxy, HTTP/2 + HTTP/3, dynamic DNS (DuckDNS) pointing directly at origin.
 
 > **Scope note:** No DDoS/DoS attack was performed — doing so would harm the live
 > service. DDoS is assessed by *configuration and resilience* only. No source code
 > was available in this repo, so testing was black-box against the live site.
-> Authenticated flows (session cookies, CSRF, IDOR on writes, stored XSS in
-> reviews/usernames) could **not** be tested without credentials — see "Not tested".
+> Authenticated flows were tested with a throwaway test account (`abc`) provided by
+> the owner — see "Authenticated testing". A single clearly-labeled test review was
+> created and then deleted; no lasting test data remains.
 
 ---
 
@@ -22,7 +24,7 @@
 | 3 | Missing HSTS header (SSL-strip / downgrade) | Medium |
 | 4 | No clickjacking protection (X-Frame-Options / frame-ancestors) on login | Medium |
 | 5 | No Content-Security-Policy (XSS defense-in-depth) | Medium |
-| 6 | No CAPTCHA / anti-automation on registration | Medium |
+| 6 | No CAPTCHA / anti-automation on registration + weak password accepted (`123456`) | Medium |
 | 7 | Public username enumeration via `/users` directory | Low–Medium |
 | 8 | Missing X-Content-Type-Options / Referrer-Policy / Permissions-Policy | Low |
 | 9 | `x-powered-by: Next.js` version/tech disclosure | Info |
@@ -93,12 +95,15 @@ untested), there is no defense-in-depth to contain it.
 (`default-src 'self'`, tightened `script-src`, `frame-ancestors 'none'`,
 `base-uri 'self'`, `object-src 'none'`).
 
-### 6. No CAPTCHA / anti-automation on registration (Medium)
+### 6. No CAPTCHA / anti-automation on registration + weak password accepted (Medium)
 The register form is username + password only, with no CAPTCHA (no reCAPTCHA/hCaptcha/
-Turnstile) and no visible anti-automation. Mass automated account creation is
-possible.
-**Fix:** Add a CAPTCHA/Turnstile to register (and login after N failures) and
-rate-limit account creation per IP. Enforce a server-side password policy.
+Turnstile) and no visible anti-automation, so mass automated account creation is
+possible. Confirmed in the authenticated pass: the account logs in with the password
+`123456`, so there is **no effective password policy**.
+**Fix:** Add a CAPTCHA/Turnstile to register (and to login after N failures),
+rate-limit account creation per IP, enforce a server-side minimum password
+length/complexity, and screen new/changed passwords against a breached-password list
+(HaveIBeenPwned range API).
 
 ### 7. Public username enumeration (Low–Medium)
 `/users` publicly lists every account's username (`tim`, `rapha`, `danielito`,
@@ -127,20 +132,47 @@ reduce fingerprinting (see the `-X-Powered-By` above; set Next.js
 
 ---
 
-## NOT tested (needs a test account — recommended follow-up)
+## Authenticated testing (test account `abc`)
 
-These are plausible risks for a reviews site that I could not verify black-box:
+Performed with an owner-provided throwaway account. **Results are overwhelmingly
+positive** — the application logic is well-built; the gaps are all at the
+infrastructure/hardening layer (findings 1–9).
 
-- **Stored XSS** in review text, usernames, or profile bio.
-- **CSRF** on server actions / state-changing operations.
-- **IDOR / broken access control** on write actions (editing/deleting others'
-  reviews, viewing private data).
-- **Session cookie flags** (`HttpOnly`, `Secure`, `SameSite`) set on login.
-- **Password policy** enforced server-side; password reset flow.
-- **Authorization** — whether any admin/moderation endpoints exist and are protected.
+- **Session cookie — SECURE.** On login the app sets
+  `gamebox_session=<opaque 32-byte random token>; Path=/; Secure; HttpOnly;
+  SameSite=lax; Priority=high` with a ~30-day expiry. All the right flags are
+  present, and the token is opaque (not a JWT leaking data). ✔
+- **Stored XSS — NOT vulnerable.** Posted a review whose body contained
+  `<img src=x onerror=…>`, `<svg/onload=…>`, and `"><b>` breakouts. The output is
+  correctly HTML-escaped in both the rendered HTML (`&lt;img …`) and the RSC stream
+  (`<img`). No `dangerouslySetInnerHTML` / raw-markdown injection. ✔
+- **CSRF — protected.** A state-changing server-action POST sent with a foreign
+  `Origin: https://evil.example` was rejected (`500`), i.e. Next.js enforces the
+  Origin/Host check; combined with `SameSite=lax` this is solid CSRF defense. The
+  same request same-origin succeeds. ✔
+- **IDOR / broken access control on reviews — NOT exploitable.** The review
+  create/edit/delete server actions expose **no `reviewId`** to the client — the only
+  client-controlled field is `gameId`, and operations are scoped server-side to
+  `(session user, gameId)`. There is no object identifier to tamper with, so a user
+  cannot edit or delete another user's review. ✔
+- **Error handling — no leak.** Rejected/invalid actions return a generic
+  `Internal Server Error` with no stack trace or framework internals. ✔ (Minor: a
+  clean `403` would be tidier than `500` for the CSRF/Origin rejection.)
 
-I can run these with a throwaway test account if you provide one (or create one and
-share non-real credentials).
+**One reinforced finding:** the account authenticates with password `123456` — one of
+the most common breached passwords. This confirms finding 6: **there is no (or too
+weak a) server-side password policy.** Enforce a minimum length/complexity and screen
+against a breached-password list (e.g. HaveIBeenPwned k-anonymity API) at registration
+and password change.
+
+## Still NOT tested (optional deeper follow-up)
+
+- **Password reset / account recovery flow** (didn't exercise it).
+- **Admin / moderation endpoints** — whether any exist and how they're authorized
+  (none observed as the `abc` low-priv user).
+- **Review body length limits / rating range validation** (potential minor
+  DoS / data-integrity — not exercised to avoid further live-site writes).
+- **Concurrent-session / session-fixation / logout invalidation** behavior.
 
 ---
 
