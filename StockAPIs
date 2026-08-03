@@ -1,0 +1,48 @@
+1. Breadth layer — Yahoo Finance via yfinance (primary)
+- Widest free coverage: ~everything Yahoo lists — global stocks and ETFs across ~70 exchanges (US, XETRA, LSE, Euronext, TSX, Japan, etc.), suffix-based tickers (SAP.DE, VWCE.DE, 0700.HK).
+- Gives you far more than prices: OHLCV history back decades, dividends, splits, info (market cap, sector, TER/expense ratio, AUM, yield, beta), quarterly/annual income statement, balance sheet, cash flow, earnings dates, analyst estimates, ETF top holdings & sector weights.
+- Cost: free, no key. Catch: unofficial scraped endpoints — YFRateLimitError / 429s are common in 2026, no SLA, and delisted tickers disappear, so your history has survivorship bias. Batch with yf.download() over many symbols, throttle, cache locally.
+
+2. Precision layer — SEC EDGAR XBRL API (this is your "bonus points")
+- https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json — every XBRL fact a filer ever reported, with filing dates. Free, no API key, no signup; just set a User-Agent: name email header, ≤10 req/s.
+- This is as-reported, point-in-time, audited data — exact to the cent, includes restatements. Yahoo's fundamentals are vendor-normalized, shallow (4–5 years), and silently revised. For anything quantitative, EDGAR is the ground truth.
+- Also: frames endpoint (one concept across all companies for a period) for cross-sectional screens, company_tickers.json for the ticker↔CIK universe, and bulk companyfacts.zip (~1.5 GB, whole market in one download — avoids millions of API calls).
+- Limitation: US filers only. edgartools is the best Python wrapper if you don't want to parse XBRL yourself.
+
+3. Bulk price layer — Stooq
+- Free bulk zipped CSVs of daily/hourly/5-min OHLCV for ~21,000 global stocks and ETFs (US, DE, PL, JP, HU, UK…). Download the whole database as files rather than hammering an API — good for initial backfill and as an independent cross-check against Yahoo's split/dividend adjustments. Also reachable via pandas-datareader.
+
+4. ETF detail — SEC N-PORT / N-CEN structured datasets + issuer files
+- SEC publishes free quarterly structured N-PORT data: one row per holding, per fund, with CUSIP/ISIN, value, % net assets — i.e. real holdings history for every US-domiciled ETF. N-CEN gives fees/expenses.
+- For UCITS/European ETFs there is no free API; issuers publish daily holdings + TER as CSV/XLSX on their own sites (iShares, SPDR, Xtrackers, Amundi, Vanguard) — scrape those directly. JustETF has no free API.
+
+Optional fallbacks (free tiers, need a key)
+
+Useful as a redundancy/verification source when Yahoo blocks you:
+
+┌───────────────┬───────────────────────────────────┬───────────────────────────────────────────────────┐
+│    Source     │             Free tier             │                                     Notes                                      │
+├───────────────┼───────────────────────────────────┼───────────────────────────────────────────────────┤
+│ Tiingo        │ 500 unique symbols/mo, 30+ yr EOD │ Highest data quality of the free tiers; includes delisted tickers              │
+├───────────────┼───────────────────────────────────┼───────────────────────────────────────────────────┤
+│ Twelve Data   │ 800 credits/day, 8/min            │ 90+ exchanges, 50+ countries, ETFs + fundamentals                              │
+├───────────────┼───────────────────────────────────┼───────────────────────────────────────────────────┤
+│ Finnhub       │ 60 calls/min                      │ ETF profile/holdings, 30 yr US history                                         │
+├───────────────┼───────────────────────────────────┼───────────────────────────────────────────────────┤
+│ Alpha Vantage │ 25 calls/day                      │ Too small to be a primary source now                                           │
+├───────────────┼───────────────────────────────────┼───────────────────────────────────────────────────┤
+│ EODHD         │ 20 calls/day, 1 yr depth, US only │ Great product, but free tier is a demo — all-world + fundamentals is $20–60/mo │
+└───────────────┴───────────────────────────────────┴───────────────────────────────────────────────────┘
+
+OpenBB is worth using as the client library: one Python API (obb.equity.*, o FRED, Tiingo, etc., so you can swap providers with a provider= argumentinstead of rewriting fetch code.
+
+Practical notes
+
+- Build your symbol universe from: SEC company_tickers.json (US), Nasdaq Trader's nasdaqlisted.txt/otherlisted.txt, Stooq's symbol lists, and OpenFIGI for ISIN↔ticker mapping (free,
+keyless, higher limits with a key).
+- Store everything in a local DB (DuckDB/Parquet is ideal here) and treat all APIs as one-time backfill + daily delta — that alone solves 90% of the rate-limit pain.
+- Licensing: Yahoo's ToS forbids redistribution — personal/research use is fot. SEC and Stooq data are unrestricted.
+
+If US-only were acceptable, EDGAR + Tiingo alone would be a cleaner and moredependency exists purely because you want global ETF and non-US equitycoverage for free.
+
+Sources: SEC EDGAR APIs, SEC EDGAR XBRL Python guide, yfinance rate limits, Stooq data intro, Stooq bulk download, Tiingo EOD, Twelve Data / API comparison, EODHD pricing, Finnhub, OpenBB, edgartools
